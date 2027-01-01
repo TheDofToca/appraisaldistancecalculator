@@ -212,7 +212,8 @@
         display: grid;
         place-items: center;
         background: white;
-        width: 21px;
+        min-width: 21px;
+        padding-inline: 2px;
         height: 21px;
       }
       .subject .badge {
@@ -257,6 +258,12 @@
       }
       footer button {
         flex: 1;
+      }
+      #addComparable {
+        width: 100%;
+        margin-bottom: 7px;
+        color: #1748ad;
+        border-color: #95b5ee;
       }
       footer .group {
         margin-bottom: 7px;
@@ -651,8 +658,7 @@
           <span>600 DPI · PNG</span>
         </div>
         <p>
-          Measure from the subject to up to five comparables. Choose an address from the list or click a
-          building.
+          Choose an address or click a building. Each distance is measured from the subject.
         </p>
       </header>
       <div class="switch">
@@ -662,6 +668,10 @@
       </div>
       <div id="cards"></div>
       <footer>
+        <button id="addComparable">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+          Add comparable
+        </button>
         <div class="group">
           <button id="fit" class="primary">Fit all pins</button>
           <button id="undo">Undo</button>
@@ -775,7 +785,10 @@
       </p>
       <h3>2. Add comparables</h3>
       <p>
-        Use any numbered box. Select its heading or Map to assign the next click. Click inside a
+        Use any numbered box. Select Add comparable for more boxes. Empty boxes are ignored.
+        Clear removes a property without changing the other numbers. Use Remove on the last empty
+        extra box to take it off the list. Clear all restores the original five boxes.
+        Select a heading or Map to assign the next click. Click inside a
         footprint to use its area centre. When several roofs overlap, check each highlighted outline
         before accepting one. Use Satellite to check locations. Dragging a pin in Building centres mode
         looks for a building at its new position.
@@ -1258,7 +1271,8 @@
         });
       }
       
-      const names = ['S', '1', '2', '3', '4', '5'];
+      const initialCardCount = 6; // Subject and five comparables to start.
+      const pinLabel = (i) => (i === 0 ? 'S' : String(i));
       const inRange = ([a, b]) => a >= 43.25 && a <= 44.56 && b >= -80.32 && b <= -78.32;
       const fmt = (p) => p.map((x) => x.toFixed(7)).join(', ');
       const title = (i) => (i ? 'Comparable ' + i : 'Subject property');
@@ -1280,7 +1294,7 @@
         b.onclick = fn;
         return b;
       }
-      let slots = names.map(() => null),
+      let slots = [],
         active = 0,
         manual = false,
         history = [],
@@ -1290,7 +1304,8 @@
         lookup = null,
         drag = null,
         panels = [],
-        offsets = names.map(() => null);
+        offsets = [],
+        typedData = [];
       let map = null,
         ready = false,
         failed = false,
@@ -1330,7 +1345,7 @@
       // Keep sidebar measurements, controls and map overlays in sync.
       function refresh() {
         const ids = selected();
-        panels.forEach(({ card, info, metric, show }, i) => {
+        panels.forEach(({ card, info, metric, show, clear }, i) => {
           const s = slots[i];
           card.classList.toggle('active', active === i);
           info.textContent = s
@@ -1354,6 +1369,8 @@
                   : '';
           show.textContent = s ? 'Show' : 'Map';
           show.title = s ? 'Zoom to this property' : 'Set this property by clicking the map';
+          clear.textContent = removable(i) ? 'Remove' : 'Clear';
+          clear.setAttribute('aria-label', clear.textContent + ' ' + title(i));
         });
         $('pickHint').textContent = choice
           ? 'Review the highlighted outline before using it.'
@@ -1365,6 +1382,7 @@
         $('build').setAttribute('aria-pressed', !manual);
         $('manual').setAttribute('aria-pressed', manual);
         $('undo').disabled = !history.length && !pending && !choice;
+        $('addComparable').disabled = pending || !!choice;
         $('fit').disabled = !ids.length;
         $('copy').disabled = !slots[0] || ids.length < 2 || !!choice || pending;
         $('print').disabled = exporting || !!choice || pending || !ready || failed;
@@ -1394,49 +1412,79 @@
             : 'Click inside a building to use its mapped centre.',
         );
       }
-      function createCards() {
-        names.forEach((n, i) => {
-          const card = element('section', '', 'card' + (i ? '' : ' subject'));
-          card.id = 'card' + i;
-          const top = element('div', '', 'heading'),
-            heading = button(title(i), () => activate(i), 'title');
-          heading.prepend(element('span', n, 'badge'));
-          const input = element('input', '');
-          input.id = 'addr' + i;
-          input.type = 'text';
-          input.autocomplete = 'off';
-          input.maxLength = 160;
-          input.placeholder = i ? 'Street address and city' : 'e.g. 100 Queen St W, Toronto';
-          input.setAttribute('aria-label', title(i) + ' address or coordinates');
-          const locateBtn = button('Find', () => locate(i)),
-            show = button('Map', () => activate(i, true)),
-            clear = button('Clear', () => {
-              activate(i);
+      // Keep existing numbers stable, including when an address in the middle is cleared.
+      function removable(i) {
+        return i >= initialCardCount && i === panels.length - 1 && !slots[i] && !panels[i].input.value.trim();
+      }
+      function resizeCards(count) {
+        for (const list of [slots, offsets, typedData]) {
+          while (list.length < count) list.push(null);
+          list.length = count;
+        }
+        while (panels.length > count) panels.pop().card.remove();
+        while (panels.length < count) createCard(panels.length);
+      }
+      function createCard(i) {
+        const card = element('section', '', 'card' + (i ? '' : ' subject'));
+        card.id = 'card' + i;
+        const top = element('div', '', 'heading'),
+          heading = button(title(i), () => activate(i), 'title');
+        heading.prepend(element('span', pinLabel(i), 'badge'));
+        const input = element('input', '');
+        input.id = 'addr' + i;
+        input.type = 'text';
+        input.autocomplete = 'off';
+        input.maxLength = 160;
+        input.placeholder = i ? 'Street address and city' : 'e.g. 100 Queen St W, Toronto';
+        input.setAttribute('aria-label', title(i) + ' address or coordinates');
+        const locateBtn = button('Find', () => locate(i)),
+          show = button('Map', () => activate(i, true)),
+          clear = button('Clear', () => {
+            if (removable(i)) {
+              cancel();
               remember();
-              typedData[i] = null;
-              slots[i] = offsets[i] = null;
-              input.value = '';
+              resizeCards(i);
+              active = Math.min(active, i - 1);
               refresh();
-              if (slots[0] && selected().length > 1) fit();
-              status(title(i) + ' cleared.');
-            });
-          locateBtn.id = 'locate' + i;
-          show.id = 'show' + i;
-          clear.id = 'clear' + i;
-          top.append(heading, locateBtn, show, clear);
-          const meta = element('div', '', 'meta'),
-            info = element('span', ''),
-            metric = element('span', '', 'metric');
-          meta.append(info, metric);
-          const menu = element('div', '', 'suggestions');
-          menu.hidden = true;
-          menu.id = 'suggestions' + i;
-          menu.setAttribute('role', 'listbox');
-          card.append(top, input, menu, meta);
-          $('cards').append(card);
-          panels.push({ card, info, input, metric, show, menu });
-          bindMenu(i);
-        });
+              $('addComparable').focus();
+              status(title(i) + ' removed. Use Undo to restore it.');
+              return;
+            }
+            activate(i);
+            remember();
+            typedData[i] = null;
+            slots[i] = offsets[i] = null;
+            input.value = '';
+            refresh();
+            if (slots[0] && selected().length > 1) fit();
+            status(title(i) + ' cleared.');
+          });
+        locateBtn.id = 'locate' + i;
+        show.id = 'show' + i;
+        clear.id = 'clear' + i;
+        top.append(heading, locateBtn, show, clear);
+        const meta = element('div', '', 'meta'),
+          info = element('span', ''),
+          metric = element('span', '', 'metric');
+        meta.append(info, metric);
+        const menu = element('div', '', 'suggestions');
+        menu.hidden = true;
+        menu.id = 'suggestions' + i;
+        menu.setAttribute('role', 'listbox');
+        card.append(top, input, menu, meta);
+        $('cards').append(card);
+        panels.push({ card, info, input, metric, show, menu, clear });
+        bindMenu(i);
+      }
+      function createCards() {
+        resizeCards(initialCardCount);
+        $('addComparable').onclick = () => {
+          remember();
+          const i = panels.length;
+          resizeCards(i + 1);
+          panels[i].input.focus({ preventScroll: true });
+          panels[i].card.scrollIntoView({ block: 'nearest' });
+        };
         document
           .querySelectorAll('.close')
           .forEach((e) => (e.onclick = () => (e.closest('.inset').hidden = true)));
@@ -1459,10 +1507,12 @@
           if (!waiting && history.length) {
             const h = history.pop();
             slots = h.slots;
-            h.typed.forEach((t, i) => (typedData[i] = t));
+            typedData = h.typed;
             offsets = h.offsets;
             active = h.active;
+            resizeCards(slots.length);
             panels.forEach((v, i) => (v.input.value = h.texts[i]));
+            panels[active].card.scrollIntoView({ block: 'nearest' });
           }
           refresh();
           if (!waiting && slots[0] && selected().length > 1) fit();
@@ -1471,6 +1521,8 @@
         $('clear').onclick = () => {
           cancel();
           remember();
+          resizeCards(initialCardCount);
+          $('cards').scrollTop = 0;
           slots.fill(null);
           typedData.fill(null);
           offsets.fill(null);
@@ -1555,7 +1607,6 @@
           detail: typed ? 'User-entered WGS84 coordinates' : 'Manually placed on ' + baseName(),
         });
       }
-      const typedData = names.map(() => null);
       let matchesSeq = 0,
         delayID,
         openInput = -1;
@@ -1987,7 +2038,7 @@
         ];
         for (const i of selected()) {
           const s = slots[i];
-          lines.push(names[i] + ' · ' + title(i) + (s.address ? ' · ' + s.address : ''));
+          lines.push(pinLabel(i) + ' · ' + title(i) + (s.address ? ' · ' + s.address : ''));
           if (i)
             lines.push(
               'S to ' +
@@ -2299,7 +2350,7 @@
           addr = s.address && !coords(s.address) ? s.address.split(',')[0].trim() : '';
         if (print) return addr;
         const short = s.record?.unit && addr.length > 27 ? addr.slice(0, 21) + '… #' + s.record.unit : addr;
-        const a = (short ? names[i] + ' · ' + short : title(i)) + (s.manual ? ' *' : '');
+        const a = (short ? pinLabel(i) + ' · ' + short : title(i)) + (s.manual ? ' *' : '');
         return a.length > 34 ? a.slice(0, 33) + '…' : a;
       }
       function overlap(a, b) {
@@ -2308,7 +2359,7 @@
           Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
         );
       }
-      function positionLabel(i, p, used, print) {
+      function positionLabel(i, p, used, print, crowded) {
         const a = label(i, print);
         if (!a) return null;
         ctx.font = 'bold 12px Arial';
@@ -2328,6 +2379,12 @@
           [24, -h - 48],
           [-24 - w, -h - 48],
         ];
+        // Give crowded maps more positions to try before overlapping another label.
+        if (!offsets[i] && crowded) {
+          for (let dy = 58; dy <= 186; dy += 32) {
+            for (const dx of [-w / 2, 24, -w - 24]) candidates.push([dx, dy], [dx, -h - dy]);
+          }
+        }
         let best = Infinity,
           r;
         for (const [dx, dy] of offsets[i] ? [offsets[i]] : candidates) {
@@ -2534,7 +2591,9 @@
         ctx.lineWidth = 1.25;
         ctx.strokeStyle = i ? '#0f2c4e' : '#921613';
         ctx.stroke();
-        text(names[i], 0, -23.5, 'bold 16px Arial', '#fff', 'center');
+        const id = pinLabel(i);
+        const size = Math.min(16, 39 / id.length);
+        text(id, 0, -23.5, 'bold ' + size + 'px Arial', '#fff', 'center');
         if (slots[i]?.manual) text('*', 15, -30, 'bold 16px Arial', '#c34600');
         ctx.restore();
       }
@@ -2665,7 +2724,7 @@
         if (!drag && !print) $('handles').replaceChildren();
         if ($('labels').checked)
           for (const i of visible) {
-            const r = positionLabel(i, display[i], used, print);
+            const r = positionLabel(i, display[i], used, print, visible.length > initialCardCount);
             if (!r) continue;
             used.push({ x: r.x - 3, y: r.y - 3, w: r.w + 6, h: r.h + 6 });
             labels.push({ i, r });
