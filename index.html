@@ -648,7 +648,7 @@
       <header>
         <div>
           <h1>GTA Appraisal Map</h1>
-          <span>300 DPI · JPEG</span>
+          <span>600 DPI · PNG</span>
         </div>
         <p>
           Measure from the subject to up to five comparables. Choose an address from the list or click a
@@ -710,13 +710,13 @@
         <div class="group">
           <div class="spec">
             <b>6.5 × 4.5 in</b>
-            &nbsp; 1950 × 1350 px · 300 dpi
+            &nbsp; 3900 × 2700 px · 600 dpi
           </div>
           <button id="home">GTA overview</button>
           <button id="arrange">Arrange labels</button>
           <button id="print">
             <svg viewBox="0 0 24 24"><path d="M12 2v13m-5-5 5 5 5-5M3 15v6h18v-6" /></svg>
-            Export JPEG
+            Export PNG
           </button>
           <button id="copy">
             <svg viewBox="0 0 24 24"><path d="M8 8h13v13H8zM15 5V3H3v12h2" /></svg>
@@ -728,7 +728,7 @@
         <div class="sheet">
           <div class="caption">
             <span>
-              Print preview &nbsp;·&nbsp;
+              300 dpi preview &nbsp;·&nbsp;
               <b>Subject to comparables</b>
             </span>
             <span id="zoom">Loading map…</span>
@@ -791,9 +791,10 @@
         Distances appear automatically on each line and in the left panel. Fit all pins restores the
         complete view. A shared building centre gives a zero distance, even for different units. Nearby
         pin symbols may be offset with a pointer to their true position. Move labels by dragging.
-        Arrange labels resets them. JPEG export uses 85% quality and may reduce it to 80% for larger
-        files. The JPEG keeps the pins, visible building numbers, map credits and any enabled address
-        labels, north arrow and border. Comparison lines, distances and the scale bar appear only on
+        Arrange labels resets them. The preview uses 300 dpi. Export draws a fresh map at 600 dpi.
+        The PNG keeps the pins, visible building numbers, map credits and any enabled address
+        labels, north arrow and border. Pin IDs appear only on the pins in the PNG.
+        Comparison lines, distances and the scale bar appear only on
         screen. Copy for report includes the measurements in metres below 1 km, kilometres from 1 km up,
         and feet for every distance.
       </p>
@@ -882,7 +883,7 @@
           Maps send the viewed area to the map provider. Local suggestions use the GTA address index.
           This file loads MapLibre, GeographicLib and osmtogeojson from jsDelivr or unpkg. Choosing
           online search sends that query to GEO.ca GeoLocator. Optional OpenStreetMap lookups send the
-          selected area to Overpass. Reports and JPEGs are generated on this computer. Modern browser
+          selected area to Overpass. Reports and PNGs are generated on this computer. Modern browser
           with WebGL 2 and internet access required for maps.
         </p>
         <div id="credits"></div>
@@ -1366,7 +1367,7 @@
         $('undo').disabled = !history.length && !pending && !choice;
         $('fit').disabled = !ids.length;
         $('copy').disabled = !slots[0] || ids.length < 2 || !!choice || pending;
-        $('print').disabled = !!choice || pending || !ready || failed;
+        $('print').disabled = exporting || !!choice || pending || !ready || failed;
         draw();
       }
       function activate(i, zoom = false) {
@@ -2048,13 +2049,16 @@
       
       const W = 780,
         H = 540,
-        R = 2.5,
-        canvas = $('ink'),
-        ctx = canvas.getContext('2d');
+        SCREEN_RATIO = 2.5, // 1950 × 1350 at 300 dpi
+        PRINT_DPI = 600,
+        PRINT_RATIO = (SCREEN_RATIO * PRINT_DPI) / 300,
+        screenInk = $('ink').getContext('2d');
+      let ctx = screenInk,
+        exporting = false;
       const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
       const project = (p) => map.project(rev(p));
       // Map views and attribution
-      function style() {
+      function style(pixelRatio) {
         const b = $('base').value;
         if (b === 'bright') return 'https://tiles.openfreemap.org/styles/bright';
         const sat = b === 'sat',
@@ -2067,7 +2071,8 @@
             ontario: {
               type: 'raster',
               tiles: ['https://ws.lioservices.lrc.gov.on.ca/' + url + '/MapServer/tile/{z}/{y}/{x}'],
-              tileSize: 102,
+              // Request finer raster tiles for print, up to the source limit.
+              tileSize: Math.round(256 / pixelRatio),
               maxzoom: sat ? 19 : 17,
             },
           },
@@ -2079,7 +2084,7 @@
       function warnMap(msg) {
         $('mapAlert').hidden = !msg;
         $('mapAlert').querySelector('span').textContent = msg || '';
-        $('print').disabled = failed || !ready || pending || !!choice;
+        $('print').disabled = exporting || failed || !ready || pending || !!choice;
       }
       function loading() {
         ready = false;
@@ -2089,6 +2094,23 @@
         loadingTimer = setTimeout(() => {
           if (!ready && !failed) warnMap('Still loading. Check your connection or change basemap.');
         }, 16000);
+      }
+      function mapOptions(pixelRatio) {
+        return {
+          style: style(pixelRatio),
+          minZoom: 7,
+          maxZoom: 21,
+          attributionControl: false,
+          dragRotate: false,
+          pitchWithRotate: false,
+          touchPitch: false,
+          maxPitch: 0,
+          keyboard: false,
+          fadeDuration: 0,
+          pixelRatio,
+          canvasContextAttributes: { preserveDrawingBuffer: true, antialias: true },
+          renderWorldCopies: false,
+        };
       }
       function startMap(view) {
         if (map) {
@@ -2104,21 +2126,9 @@
         try {
           let m = new maplibregl.Map({
             container: 'map',
-            style: style(),
+            ...mapOptions(SCREEN_RATIO),
             center: view?.center || [-79.386, 43.649],
             zoom: view?.zoom ?? 12,
-            minZoom: 7,
-            maxZoom: 21,
-            attributionControl: false,
-            dragRotate: false,
-            pitchWithRotate: false,
-            touchPitch: false,
-            maxPitch: 0,
-            keyboard: false,
-            fadeDuration: 0,
-            pixelRatio: R,
-            canvasContextAttributes: { preserveDrawingBuffer: true, antialias: true },
-            renderWorldCopies: false,
           });
           map = m;
           m.touchZoomRotate.disableRotation();
@@ -2284,9 +2294,10 @@
           ctx.strokeRect(0.75, 0.75, W - 1.5, H - 1.5);
         }
       }
-      function label(i) {
+      function label(i, print) {
         const s = slots[i],
           addr = s.address && !coords(s.address) ? s.address.split(',')[0].trim() : '';
+        if (print) return addr;
         const short = s.record?.unit && addr.length > 27 ? addr.slice(0, 21) + '… #' + s.record.unit : addr;
         const a = (short ? names[i] + ' · ' + short : title(i)) + (s.manual ? ' *' : '');
         return a.length > 34 ? a.slice(0, 33) + '…' : a;
@@ -2297,8 +2308,9 @@
           Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
         );
       }
-      function positionLabel(i, p, used) {
-        const a = label(i);
+      function positionLabel(i, p, used, print) {
+        const a = label(i, print);
+        if (!a) return null;
         ctx.font = 'bold 12px Arial';
         const w = ctx.measureText(a).width + 18,
           h = 26;
@@ -2603,7 +2615,8 @@
       }
       // The same renderer supplies the live preview and the measurement-free export.
       function draw(print = false) {
-        ctx.setTransform(R, 0, 0, R, 0, 0);
+        const ratio = print ? PRINT_RATIO : SCREEN_RATIO;
+        ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
         ctx.clearRect(0, 0, W, H);
         ctx.lineJoin = 'round';
         if (!map) return;
@@ -2652,7 +2665,8 @@
         if (!drag && !print) $('handles').replaceChildren();
         if ($('labels').checked)
           for (const i of visible) {
-            const r = positionLabel(i, display[i], used);
+            const r = positionLabel(i, display[i], used, print);
+            if (!r) continue;
             used.push({ x: r.x - 3, y: r.y - 3, w: r.w + 6, h: r.h + 6 });
             labels.push({ i, r });
             const foot = {
@@ -2716,42 +2730,101 @@
         refresh();
       }
       
-      // Encode directly from the full-size map. The byte budget is a target, not a reason to shrink text.
-      async function mapJPEG(out) {
-        let blob;
-        for (const quality of [0.85, 0.83, 0.8]) {
-          blob = await new Promise((resolve) => out.toBlob(resolve, 'image/jpeg', quality));
-          if (!blob || blob.type !== 'image/jpeg') throw Error('JPEG encoder unavailable');
-          if (blob.size < 999980) break;
+      // PNG stores density in whole pixels per metre. Replace the browser's default pHYs.
+      function crc32(bytes) {
+        let n = -1;
+        for (const byte of bytes) {
+          n ^= byte;
+          for (let j = 0; j < 8; j++) n = (n >>> 1) ^ (n & 1 ? 0xedb88320 : 0);
         }
-        // JFIF APP0 specifies pixels per inch independently of the encoded pixel dimensions.
-        // Browsers usually supply a default 96 dpi header. Replace it without recompressing the pixels.
-        const data = new Uint8Array(await blob.arrayBuffer());
-        const view = new DataView(data.buffer);
-        if (view.getUint16(0) !== 0xffd8) throw Error('Invalid JPEG');
-        let offset = 2;
-        while (offset + 18 <= data.length && data[offset] === 0xff) {
-          const marker = data[offset + 1];
-          if (marker === 0xda || marker === 0xd9) break;
-          const length = view.getUint16(offset + 2);
-          if (length < 2 || offset + 2 + length > data.length) throw Error('Invalid JPEG segment');
-          if (
-            marker === 0xe0 &&
-            length >= 16 &&
-            view.getUint32(offset + 4) === 0x4a464946 &&
-            data[offset + 8] === 0
-          ) {
-            data[offset + 11] = 1;
-            view.setUint16(offset + 12, 300);
-            view.setUint16(offset + 14, 300);
-            return new Blob([data], { type: 'image/jpeg' });
-          }
-          offset += 2 + length;
-        }
-        const jfif = Uint8Array.of(255, 224, 0, 16, 74, 70, 73, 70, 0, 1, 2, 1, 1, 44, 1, 44, 0, 0);
-        return new Blob([data.subarray(0, 2), jfif, data.subarray(2)], { type: 'image/jpeg' });
+        return (n ^ -1) >>> 0;
       }
+      async function printPNG(out) {
+        const blob = await new Promise((resolve) => out.toBlob(resolve, 'image/png'));
+        if (!blob || blob.type !== 'image/png') throw Error('PNG encoder unavailable');
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        const view = new DataView(bytes.buffer);
+        const phys = new Uint8Array(21);
+        const d = new DataView(phys.buffer);
+        const ppm = Math.round(PRINT_DPI / 0.0254);
+        d.setUint32(0, 9);
+        d.setUint32(4, 0x70485973); // pHYs
+        d.setUint32(8, ppm);
+        d.setUint32(12, ppm);
+        phys[16] = 1;
+        d.setUint32(17, crc32(phys.subarray(4, 17)));
+        // The 8-byte signature and 25-byte IHDR always come first.
+        const parts = [bytes.subarray(0, 33), phys];
+        for (let i = 33; i < bytes.length; ) {
+          const next = i + view.getUint32(i) + 12;
+          if (next > bytes.length) throw Error('Incomplete PNG');
+          if (view.getUint32(i + 4) !== 0x70485973) parts.push(bytes.subarray(i, next));
+          i = next;
+        }
+        return new Blob(parts, { type: 'image/png' });
+      }
+      
+      async function renderPrintMap() {
+        const out = document.createElement('canvas');
+        out.width = W * PRINT_RATIO;
+        out.height = H * PRINT_RATIO;
+        const ink = out.getContext('2d');
+        // Capture overlays and the camera together before waiting for more map tiles.
+        const camera = { center: map.getCenter(), zoom: map.getZoom(), bearing: map.getBearing() };
+        try {
+          ctx = ink;
+          draw(true);
+        } finally {
+          ctx = screenInk;
+          draw();
+        }
+        const host = document.createElement('div');
+        host.setAttribute('aria-hidden', 'true');
+        Object.assign(host.style, {
+          position: 'fixed',
+          left: '-10000px',
+          top: '0',
+          width: W + 'px',
+          height: H + 'px',
+          pointerEvents: 'none',
+        });
+        document.body.append(host);
+        let atlas, timer;
+        try {
+          atlas = new maplibregl.Map({
+            ...mapOptions(PRINT_RATIO),
+            ...camera,
+            container: host,
+            interactive: false,
+            trackResize: false,
+          });
+          await new Promise((resolve, reject) => {
+            timer = setTimeout(() => reject(Error('Print tiles timed out')), 60000);
+            atlas.on('error', (e) => reject(e.error));
+            atlas.on('webglcontextlost', () => reject(Error('Graphics context lost')));
+            atlas.on('idle', () => {
+              if (atlas.loaded() && atlas.areTilesLoaded()) resolve();
+            });
+          });
+          const base = atlas.getCanvas();
+          if (base.width !== out.width || base.height !== out.height)
+            throw Error('Full print resolution unavailable');
+          // Composite the new map behind the labels at native resolution, pixel for pixel.
+          ink.resetTransform();
+          ink.globalCompositeOperation = 'destination-over';
+          ink.drawImage(base, 0, 0);
+          ink.fillStyle = 'white';
+          ink.fillRect(0, 0, out.width, out.height);
+          return out;
+        } finally {
+          clearTimeout(timer);
+          atlas?.remove();
+          host.remove();
+        }
+      }
+      
       async function exportImage() {
+        if (exporting) return;
         if (!slots[0] || selected().length < 2) {
           status('Set a subject and at least one comparable to export.', true);
           return;
@@ -2782,48 +2855,32 @@
           status('Pins were outside the frame. Review the fitted view and export again.', true);
           return;
         }
+        exporting = true;
+        $('print').disabled = true;
+        status('Preparing the 600 dpi PNG…');
         try {
           await outlineTask;
           if (!ready || pending || failed || choice || map.isMoving()) {
             status('The view changed. Wait for the map to finish and export again.', true);
             return;
           }
-          const base = map.getCanvas();
-          if (base.width !== W * R || base.height !== H * R) throw Error('Resolution unavailable');
-          const out = document.createElement('canvas');
-          out.width = base.width;
-          out.height = base.height;
-          const c = out.getContext('2d', { alpha: false });
-          c.fillStyle = 'white';
-          c.fillRect(0, 0, out.width, out.height);
-          try {
-            draw(true);
-            c.drawImage(base, 0, 0);
-            c.drawImage(canvas, 0, 0);
-          } finally {
-            draw();
-          }
-          $('print').disabled = true;
-          status('Preparing a 300 dpi JPEG…');
-          const file = await mapJPEG(out);
+          const file = await printPNG(await renderPrintMap());
           const a = document.createElement('a');
           a.href = URL.createObjectURL(file);
-          a.download = 'GTA Appraisal Map ' + localDate() + '.jpg';
+          a.download = 'GTA Appraisal Map ' + localDate() + '.png';
           document.body.append(a);
           a.click();
           a.remove();
           setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+          status('PNG ready · 3900 × 2700 pixels at 600 dpi. Print at 6.5 × 4.5 inches.');
+        } catch (error) {
+          console.warn('PNG export', error);
           status(
-            'JPEG prepared (' +
-              Math.ceil(file.size / 1000).toLocaleString('en-CA') +
-              ' KB). Print at 6.5 × 4.5 inches, 300 dpi.',
-          );
-        } catch {
-          status(
-            'Unable to make a complete 300 dpi image. Retry with the vector street map in Chrome or Edge.',
+            'Could not render the full 600 dpi map. Check your connection or try OpenFreeMap Bright in Chrome or Edge.',
             true,
           );
         } finally {
+          exporting = false;
           refresh();
         }
       }
